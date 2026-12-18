@@ -1,0 +1,190 @@
+# better-selector
+
+![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356)
+
+A screen-share picker for [xdg-desktop-portal-hyprland][xdph] that remembers. It replaces the dialog that
+OBS, Discord, browsers and every other Wayland app open when they want to capture a window or a screen, and
+answers for you when it already knows the answer, the way capture works on Windows.
+
+![The picker asking what to share with OBS, with the window it got the last time preselected](docs/screenshots/picker.png)
+
+## Sections
+
+- **[What it does](#what-it-does)**
+- **[How it works](#how-it-works)**
+- **[Installation](#installation)**
+- **[Setup](#setup)**
+- **[Usage](#usage)**
+- **[Configuration](#configuration)**
+- **[Limits](#limits)**
+- **[Building](#building)**
+- **[License](#license)**
+
+## What it does
+
+- **OBS keeps its sources.** Every capture source is bound to its window (or screen, or region) the first time
+  you pick it. After that the source gets its window without a dialog: after an OBS restart, after the window
+  was closed and opened again, after a reboot.
+- **A closed window is not a question.** When OBS starts and a bound window is not open, no dialog comes up
+  and the binding is kept. When the window opens, you get a notification; reloading the source then picks it
+  without asking.
+- **Discord asks once per share.** Apps that do not keep sources are asked every time you start a share, but
+  only once: Discord's second and third request for the same share get the same answer. The window you
+  shared the last time is preselected, so <kbd>Enter</kbd> is enough.
+- **Windows are found again by what they are**, not by a handle that changes: window class, program
+  (`/proc/<pid>/exe`), title, initial class and title, and the exact window while it stays open. With several
+  windows of one program, the title decides.
+- **Follows the GTK theme**: square corners, no title bar, theme colours.
+
+## How it works
+
+xdph starts the picker without saying which application asks. So better-selector has two parts in one binary:
+
+| Part | Started by | What it does |
+|---|---|---|
+| Picker | xdph, for each request it cannot restore itself | Asks the daemon; prints the answer, or shows the dialog |
+| Daemon (`--daemon`) | you (or the picker, on first use) | Watches the portal's D-Bus traffic to learn who asks, with which restore token; keeps the bindings; watches Hyprland for windows that close and open |
+
+The daemon only listens on the session bus (as a D-Bus monitor); it never answers portal calls itself. An app
+that passes `persist_mode = 2` to the portal (OBS does) is treated as "keeps its sources", everything else is
+asked. You can override that per program.
+
+## Installation
+
+Requirements: Hyprland with xdg-desktop-portal-hyprland, GTK 3. `slurp` is optional (region sharing).
+
+### Arch Linux
+
+The packages are not on the AUR yet. The PKGBUILDs are in [aur/](aur):
+
+| Package | Builds |
+|---|---|
+| `better-selector-bin` | The release tarball (once a release exists) |
+| `better-selector-git` | The current `master` branch from source |
+
+```sh
+git clone https://github.com/TheElevatedOne/better-selector.git
+cd better-selector/aur/better-selector-git
+makepkg -si
+```
+
+### Release tarball
+
+[Releases][releases] carry `better-selector-<version>-linux-x86_64.tar.gz`, laid out for `/usr`.
+
+## Setup
+
+1. Tell xdph to use it. In `~/.config/hypr/xdph.conf`:
+
+   ```ini
+   screencopy {
+       custom_picker_binary = better-selector
+   }
+   ```
+
+2. Start the daemon with your session. In your Hyprland config:
+
+   ```ini
+   exec-once = better-selector --daemon
+   ```
+
+   or `systemctl --user enable --now better-selector.service`. Without either, the picker starts the daemon
+   on the first request; that first request is then a plain dialog.
+
+3. Restart the portal: `systemctl --user restart xdg-desktop-portal-hyprland`. Running shares end.
+
+More about the portal side is in [docs/xdph.md](docs/xdph.md).
+
+## Usage
+
+```
+Usage: better-selector [OPTION]
+Screen-share picker for xdg-desktop-portal-hyprland that remembers what each app shares.
+Without an option it is the picker: it prints "[SELECTION]<flags>/<target>" to stdout,
+or nothing when cancelled.
+
+  -d, --daemon          run the background part (watches portal requests, keeps the bindings)
+  -s, --status          show what the daemon knows: sessions and bindings
+  -b, --bindings        list the remembered sources
+  -f, --forget ID       forget a remembered source
+  -l, --list            print the screens and windows the picker would offer
+      --screenshot FILE render the picker with sample data to a PNG file
+      --allow-token     accepted for xdph (allow_token_by_default); restoring is on by default
+  -v, --version         show the version
+  -h, --help            show this help
+```
+
+```console
+$ better-selector --bindings
+ID        APP            STATE    LAST USED   TARGET
+3f9a12c4  obs            sharing  2026-12-18  window kitty — logs
+a01b77de  obs            waiting  2026-12-18  window steam_app_1245620 — ELDEN RING
+```
+
+`sharing` means the source captures its window right now, `waiting` that the window is not open, `idle` that
+the app is not running. `better-selector --forget a01b77de` removes a binding; the source is asked again the
+next time.
+
+In the dialog: <kbd>Enter</kbd> or a double click shares the selected row, <kbd>Esc</kbd> cancels.
+
+## Configuration
+
+Optional, in `~/.config/better-selector/config.ini`. The file is not created for you; a commented copy is
+installed as `/usr/share/better-selector/config.ini.example`. Restart the daemon after a change.
+
+| Key | Default | Description |
+|---|---|---|
+| `mode` | `auto` | `auto`: remember for apps that keep sources, ask the others. `ask`, `remember`: force one |
+| `reuse_seconds` | `15` | Ask mode: requests of the same app within this time after an answer get the same answer |
+| `when_missing` | `wait` | Remember mode, window not open: `wait` answers nothing and notifies when it opens, `ask` shows the dialog |
+| `prune_days` | `180` | `[defaults]` only: forget sources not used for this long; `0` keeps them forever |
+
+`[defaults]` applies to every program, `[app:<name>]` to one. The name is the basename of the program's
+executable, as `better-selector --status` shows it:
+
+```ini
+[defaults]
+reuse_seconds = 15
+
+[app:Discord]
+reuse_seconds = 30
+
+[app:obs]
+when_missing = ask
+```
+
+The bindings are in `~/.local/state/better-selector/state.json`.
+
+## Limits
+
+- **A running capture cannot be moved to another window.** When a bound window opens while OBS is running,
+  OBS has to ask again: open the source's properties and press its reload button. The request that follows
+  is answered without a dialog for 2 minutes after the notification.
+- **Reloading a source in OBS resets its token.** A reload that is not the one above counts as a new source
+  and is asked.
+- The requesting program is only known while the daemon runs. A request the daemon did not see is a plain
+  dialog.
+- Workspace sharing and window thumbnails are not implemented.
+- Not tested against real OBS and Discord sessions yet; the tests drive the real picker and daemon between a
+  fake portal and a fake xdph on a private bus.
+
+## Building
+
+You need CMake, Ninja, a C++20 compiler, GTK 3, `wayland-client` and `nlohmann-json`
+(`sudo pacman -S cmake ninja gtk3 wayland nlohmann-json`).
+
+```sh
+git clone https://github.com/TheElevatedOne/better-selector.git
+cd better-selector
+cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build
+ctest --test-dir build        # unit tests, and an end-to-end test on a private D-Bus session
+sudo cmake --install build
+```
+
+## License
+
+[GPL-3.0-or-later](LICENSE).
+
+[xdph]: https://github.com/hyprwm/xdg-desktop-portal-hyprland
+[releases]: https://github.com/TheElevatedOne/better-selector/releases

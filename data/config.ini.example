@@ -1,0 +1,23 @@
+# ~/.config/better-selector/config.ini
+# Restart the daemon after a change: systemctl --user restart better-selector
+
+[defaults]
+# auto:     remember for apps that keep their sources (OBS), ask the others (Discord, browsers)
+# ask:      always show the picker for a new share
+# remember: bind every source to its target and pick it without asking
+mode = auto
+# Ask mode: requests of the same app this many seconds after an answer get the same answer.
+reuse_seconds = 15
+# Remember mode, when the remembered window is not open:
+# wait = answer nothing and tell you when it opens, ask = show the picker
+when_missing = wait
+# Forget sources that were not used for this many days (0 = never).
+prune_days = 180
+
+# Per program, named by the basename of its executable (see `better-selector --status`).
+[app:Discord]
+mode = ask
+reuse_seconds = 20
+
+[app:obs]
+mode = remember

@@ -1,0 +1,19 @@
+#compdef better-selector
+# zsh completion for better-selector
+
+_better_selector_ids() {
+    local -a ids
+    ids=(${(f)"$(better-selector --bindings 2>/dev/null | awk 'NR>1 {print $1}')"})
+    _describe 'remembered source' ids
+}
+
+_arguments -s \
+    '(- *)'{-d,--daemon}'[run the background part]' \
+    '(- *)'{-s,--status}'[show what the daemon knows]' \
+    '(- *)'{-b,--bindings}'[list the remembered sources]' \
+    '(- *)'{-f,--forget}'[forget a remembered source]:ID:_better_selector_ids' \
+    '(- *)'{-l,--list}'[print the screens and windows the picker would offer]' \
+    '(- *)--screenshot[render the picker with sample data to a PNG file]:PNG file:_files -g "*.png"' \
+    '--allow-token[accepted for xdph, restoring is on by default]' \
+    '(- *)'{-v,--version}'[show the version]' \
+    '(- *)'{-h,--help}'[show help]'

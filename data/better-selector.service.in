@@ -1,0 +1,11 @@
+[Unit]
+Description=better-selector daemon (remembers screen-share choices)
+Documentation=https://github.com/TheElevatedOne/better-selector
+
+[Service]
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/better-selector --daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

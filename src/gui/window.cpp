@@ -1,0 +1,285 @@
+#include "window.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <string>
+
+namespace bs {
+
+namespace {
+
+enum Page { PageScreens, PageWindows, PageRegion };
+
+const char *kCss = R"(
+* { border-radius: 0; }
+.bs-header { font-weight: bold; }
+)";
+
+GtkWidget *scrolled(GtkWidget *child)
+{
+    GtkWidget *sw = gtk_scrolled_window_new(nullptr, nullptr);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_container_add(GTK_CONTAINER(sw), child);
+    return sw;
+}
+
+GtkWidget *left_label(const std::string &text, const char *css_class)
+{
+    GtkWidget *label = gtk_label_new(text.c_str());
+    gtk_label_set_xalign(GTK_LABEL(label), 0);
+    gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+    if (css_class)
+        gtk_style_context_add_class(gtk_widget_get_style_context(label), css_class);
+    return label;
+}
+
+// The icon an application most likely installed for its window class.
+std::string icon_for_class(const std::string &cls)
+{
+    GtkIconTheme *theme = gtk_icon_theme_get_default();
+    std::string lower = cls;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
+    for (const std::string &name : {cls, lower})
+        if (!name.empty() && gtk_icon_theme_has_icon(theme, name.c_str()))
+            return name;
+    return "application-x-executable";
+}
+
+void select_row(GtkWidget *list, int index)
+{
+    if (GtkListBoxRow *row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(list), index))
+        gtk_list_box_select_row(GTK_LIST_BOX(list), row);
+}
+
+} // namespace
+
+PickerWindow::PickerWindow(std::vector<Output> outputs, std::vector<Toplevel> windows, PickContext context)
+    : outputs_(std::move(outputs)), windows_(std::move(windows)), context_(std::move(context))
+{
+    GtkCssProvider *css = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(css, kCss, -1, nullptr);
+    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css),
+                                              GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(css);
+
+    window_ = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    gtk_window_set_title(GTK_WINDOW(window_), "Share");
+    gtk_window_set_decorated(GTK_WINDOW(window_), FALSE);
+    gtk_window_set_default_size(GTK_WINDOW(window_), 600, 460);
+    g_signal_connect_swapped(window_, "delete-event", G_CALLBACK(+[](PickerWindow *self) {
+                                 self->cancel();
+                                 return gboolean(TRUE);
+                             }), this);
+    g_signal_connect(window_, "key-press-event", G_CALLBACK(+[](GtkWidget *, GdkEventKey *ev, PickerWindow *self) {
+                         if (ev->keyval == GDK_KEY_Escape) {
+                             self->cancel();
+                             return gboolean(TRUE);
+                         }
+                         return gboolean(FALSE);
+                     }), this);
+
+    GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_container_set_border_width(GTK_CONTAINER(vbox), 8);
+    gtk_container_add(GTK_CONTAINER(window_), vbox);
+
+    const std::string header =
+        context_.app.empty() ? "Choose what to share" : "Choose what to share with " + context_.app;
+    gtk_box_pack_start(GTK_BOX(vbox), left_label(header, "bs-header"), FALSE, FALSE, 0);
+    std::string note;
+    if (!context_.missing.empty())
+        note = "Not open right now: " + context_.missing + ".";
+    else if (context_.remembered)
+        note = "Remembered for this source: next time it is picked without asking.";
+    if (!note.empty())
+        gtk_box_pack_start(GTK_BOX(vbox), left_label(note, "dim-label"), FALSE, FALSE, 0);
+
+    notebook_ = gtk_notebook_new();
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), build_screens_page(), gtk_label_new("Screens"));
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), build_windows_page(), gtk_label_new("Windows"));
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), build_region_page(), gtk_label_new("Region"));
+    gtk_box_pack_start(GTK_BOX(vbox), notebook_, TRUE, TRUE, 0);
+
+    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    restore_check_ = gtk_check_button_new_with_label("Let the app restore this share without asking");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(restore_check_), context_.allow_restore);
+    gtk_box_pack_start(GTK_BOX(bar), restore_check_, FALSE, FALSE, 0);
+    GtkWidget *share = gtk_button_new_with_label("Share");
+    GtkWidget *cancel = gtk_button_new_with_label("Cancel");
+    gtk_style_context_add_class(gtk_widget_get_style_context(share), "suggested-action");
+    g_signal_connect_swapped(share, "clicked", G_CALLBACK(+[](PickerWindow *self) { self->accept(); }), this);
+    g_signal_connect_swapped(cancel, "clicked", G_CALLBACK(+[](PickerWindow *self) { self->cancel(); }), this);
+    gtk_box_pack_end(GTK_BOX(bar), share, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(bar), cancel, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(vbox), bar, FALSE, FALSE, 0);
+
+    // Open on what the app got the last time; without a hint on the windows.
+    int page = windows_.empty() ? PageScreens : PageWindows;
+    if (context_.suggestion) {
+        const Selection &s = *context_.suggestion;
+        if (s.kind == Selection::Kind::Window) {
+            const auto it = std::find_if(windows_.begin(), windows_.end(),
+                                         [&](const Toplevel &w) { return w.handle == s.window; });
+            if (it != windows_.end()) {
+                page = PageWindows;
+                select_row(windows_list_, static_cast<int>(it - windows_.begin()));
+            }
+        } else if (s.kind == Selection::Kind::Screen) {
+            const auto it = std::find_if(outputs_.begin(), outputs_.end(),
+                                         [&](const Output &o) { return o.name == s.output; });
+            if (it != outputs_.end()) {
+                page = PageScreens;
+                select_row(screens_list_, static_cast<int>(it - outputs_.begin()));
+            }
+        }
+    }
+    gtk_widget_show_all(vbox);
+    gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_), page);
+    GtkWidget *list = page == PageWindows ? windows_list_ : screens_list_;
+    if (GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(list)))
+        gtk_widget_grab_focus(GTK_WIDGET(row));
+}
+
+GtkWidget *PickerWindow::make_row(const std::string &icon, const std::string &title, const std::string &subtitle)
+{
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_container_set_border_width(GTK_CONTAINER(row), 6);
+    GtkWidget *image = gtk_image_new_from_icon_name(icon.c_str(), GTK_ICON_SIZE_DND);
+    gtk_image_set_pixel_size(GTK_IMAGE(image), 32);
+    gtk_box_pack_start(GTK_BOX(row), image, FALSE, FALSE, 0);
+    GtkWidget *text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    gtk_widget_set_valign(text, GTK_ALIGN_CENTER);
+    gtk_box_pack_start(GTK_BOX(text), left_label(title, nullptr), FALSE, FALSE, 0);
+    if (!subtitle.empty())
+        gtk_box_pack_start(GTK_BOX(text), left_label(subtitle, "dim-label"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), text, TRUE, TRUE, 0);
+    return row;
+}
+
+GtkWidget *PickerWindow::build_screens_page()
+{
+    screens_list_ = gtk_list_box_new();
+    for (const auto &o : outputs_) {
+        std::string sub = std::to_string(o.width) + "×" + std::to_string(o.height) + " @ " +
+                          std::to_string((o.refresh_mhz + 500) / 1000) + " Hz";
+        if (!o.description.empty())
+            sub += "  —  " + o.description;
+        gtk_list_box_insert(GTK_LIST_BOX(screens_list_), make_row("video-display", o.name, sub), -1);
+    }
+    if (outputs_.empty())
+        gtk_list_box_set_placeholder(GTK_LIST_BOX(screens_list_), gtk_label_new("No screens"));
+    select_row(screens_list_, 0);
+    g_signal_connect_swapped(screens_list_, "row-activated", G_CALLBACK(+[](PickerWindow *self) { self->accept(); }),
+                             this);
+    return scrolled(screens_list_);
+}
+
+GtkWidget *PickerWindow::build_windows_page()
+{
+    windows_list_ = gtk_list_box_new();
+    for (const auto &w : windows_)
+        gtk_list_box_insert(GTK_LIST_BOX(windows_list_),
+                            make_row(icon_for_class(w.app_class), w.title.empty() ? w.app_class : w.title, w.app_class),
+                            -1);
+    if (windows_.empty()) {
+        GtkWidget *empty = gtk_label_new("No windows to share");
+        gtk_widget_show(empty);
+        gtk_list_box_set_placeholder(GTK_LIST_BOX(windows_list_), empty);
+    }
+    select_row(windows_list_, 0);
+    g_signal_connect_swapped(windows_list_, "row-activated", G_CALLBACK(+[](PickerWindow *self) { self->accept(); }),
+                             this);
+    return scrolled(windows_list_);
+}
+
+GtkWidget *PickerWindow::build_region_page()
+{
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+    gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
+    g_autofree char *slurp = g_find_program_in_path("slurp");
+    if (!slurp) {
+        gtk_box_pack_start(GTK_BOX(box), gtk_label_new("Install slurp to share a region of a screen."), FALSE, FALSE,
+                           0);
+        return box;
+    }
+    GtkWidget *button = gtk_button_new_with_label("Select a region…");
+    g_signal_connect_swapped(button, "clicked", G_CALLBACK(+[](PickerWindow *self) { self->pick_region(); }), this);
+    gtk_box_pack_start(GTK_BOX(box), button, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), gtk_label_new("The picker hides while you drag a rectangle."), FALSE, FALSE, 0);
+    return box;
+}
+
+void PickerWindow::pick_region()
+{
+    gtk_widget_hide(window_);
+    while (gtk_events_pending())
+        gtk_main_iteration();
+
+    // %X and %Y are relative to the output, which is what xdph expects.
+    const char *argv[] = {"slurp", "-f", "%o@%X,%Y,%w,%h", nullptr};
+    g_autofree char *out = nullptr;
+    int status = 0;
+    Selection s;
+    s.kind = Selection::Kind::Region;
+    char output[128] = {0};
+    const bool ok = g_spawn_sync(nullptr, const_cast<char **>(argv), nullptr,
+                                 static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL), nullptr,
+                                 nullptr, &out, nullptr, &status, nullptr) &&
+                    status == 0 && out &&
+                    std::sscanf(out, "%127[^@]@%d,%d,%d,%d", output, &s.region.x, &s.region.y, &s.region.w,
+                                &s.region.h) == 5;
+    if (!ok || s.region.w <= 0 || s.region.h <= 0) {
+        gtk_widget_show(window_); // cancelled with Escape: back to the picker
+        return;
+    }
+    s.region.output = output;
+    s.allow_restore = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(restore_check_));
+    result_ = s;
+    gtk_main_quit();
+}
+
+void PickerWindow::accept()
+{
+    Selection s;
+    s.allow_restore = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(restore_check_));
+    switch (gtk_notebook_get_current_page(GTK_NOTEBOOK(notebook_))) {
+    case PageScreens: {
+        GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(screens_list_));
+        if (!row)
+            return;
+        s.kind = Selection::Kind::Screen;
+        s.output = outputs_[gtk_list_box_row_get_index(row)].name;
+        break;
+    }
+    case PageWindows: {
+        GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(windows_list_));
+        if (!row)
+            return;
+        s.kind = Selection::Kind::Window;
+        s.window = windows_[gtk_list_box_row_get_index(row)].handle;
+        break;
+    }
+    default:
+        pick_region();
+        return;
+    }
+    result_ = s;
+    gtk_main_quit();
+}
+
+void PickerWindow::cancel()
+{
+    result_.reset();
+    gtk_main_quit();
+}
+
+std::optional<Selection> PickerWindow::run()
+{
+    gtk_widget_show(window_);
+    gtk_main();
+    gtk_widget_destroy(window_);
+    return result_;
+}
+
+} // namespace bs
