@@ -12,6 +12,7 @@ _arguments -s \
     '(- *)'{-s,--status}'[show what the daemon knows]' \
     '(- *)'{-b,--bindings}'[list the remembered sources]' \
     '(- *)'{-f,--forget}'[forget a remembered source]:ID:_better_selector_ids' \
+    '(-w --wlr)'{-w,--wlr}'[be the chooser of xdg-desktop-portal-wlr]' \
     '(- *)'{-l,--list}'[print the screens, windows and workspaces the picker would offer]' \
     '(- *)--screenshot[render the picker with sample data to a PNG file]:PNG file:_files -g "*.png"' \
     '--allow-token[accepted for xdph, restoring is on by default]' \

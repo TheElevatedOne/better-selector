@@ -9,3 +9,4 @@ complete -c better-selector -l screenshot -r -F -d 'Render the picker with sampl
 complete -c better-selector -l allow-token -d 'Accepted for xdph, restoring is on by default'
 complete -c better-selector -s v -l version -d 'Show the version'
 complete -c better-selector -s h -l help -d 'Show help'
+complete -c better-selector -s w -l wlr -d 'Be the chooser of xdg-desktop-portal-wlr'

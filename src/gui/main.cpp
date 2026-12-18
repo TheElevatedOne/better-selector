@@ -13,6 +13,7 @@
 #include "model.hpp"
 #include "outputs.hpp"
 #include "picker.hpp"
+#include "toplevels.hpp"
 #include "window.hpp"
 
 namespace {
@@ -22,9 +23,11 @@ using nlohmann::json;
 void usage()
 {
     std::puts("Usage: better-selector [OPTION]\n"
-              "Screen-share picker for xdg-desktop-portal-hyprland that remembers what each app shares.\n"
-              "Without an option it is the picker: it prints \"[SELECTION]<flags>/<target>\" to stdout,\n"
-              "or nothing when cancelled.\n\n"
+              "Screen-share picker for xdg-desktop-portal-hyprland and xdg-desktop-portal-wlr that remembers\n"
+              "what each app shares. Without an option it is the picker of xdph: it prints\n"
+              "\"[SELECTION]<flags>/<target>\" to stdout, or nothing when cancelled.\n\n"
+              "  -w, --wlr             be the chooser of xdg-desktop-portal-wlr (chooser_type=simple):\n"
+              "                        prints \"Monitor: <output>\" or \"Window: <identifier>\"\n"
               "  -d, --daemon          run the background part (watches portal requests, keeps the bindings)\n"
               "  -s, --status          show what the daemon knows: sessions and bindings\n"
               "  -b, --bindings        list the remembered sources\n"
@@ -37,10 +40,15 @@ void usage()
               "Files: $XDG_CONFIG_HOME/better-selector/config.ini, $XDG_STATE_HOME/better-selector/state.json");
 }
 
-int list()
+int list(bool wlr)
 {
     for (const auto &o : bs::list_outputs())
         std::printf("screen  %-10s %dx%d  %s\n", o.name.c_str(), o.width, o.height, o.description.c_str());
+    if (wlr) {
+        for (const auto &w : bs::list_toplevels())
+            std::printf("window  %-34s %s  %s\n", w.identifier.c_str(), w.app_class.c_str(), w.title.c_str());
+        return 0;
+    }
     for (const auto &w : bs::window_list_from_env())
         std::printf("window  %-10llu %s  %s\n", static_cast<unsigned long long>(w.handle), w.app_class.c_str(),
                     w.title.c_str());
@@ -176,19 +184,24 @@ std::optional<bs::Selection> from_json(const json &j)
     return s;
 }
 
-int print_selection(const bs::Selection &s)
+int print_line(const std::string &line)
 {
-    std::puts(bs::format_selection(s).c_str());
+    std::puts(line.c_str());
     std::fflush(stdout);
     return 0;
 }
 
-int run_picker(int *argc, char ***argv)
+// `wlr`: started by xdg-desktop-portal-wlr, which passes no window list and takes screens and windows only.
+int run_picker(int *argc, char ***argv, bool wlr)
 {
-    const auto toplevels = bs::window_list_from_env();
+    const auto toplevels = wlr ? bs::list_toplevels() : bs::window_list_from_env();
     const auto outputs = bs::list_outputs();
-    const auto workspaces = bs::workspace_list_from_env();
+    const auto workspaces = wlr ? std::vector<bs::Workspace>{} : bs::workspace_list_from_env();
+    const auto format = [&](const bs::Selection &s) {
+        return wlr ? bs::format_selection_wlr(s, toplevels) : bs::format_selection(s);
+    };
     bs::PickContext context;
+    context.regions = context.restore_choice = !wlr;
     bs::Client client;
 
     if (client.connect(true)) {
@@ -209,7 +222,9 @@ int run_picker(int *argc, char ***argv)
             if (action == "select") {
                 if (auto s = from_json(*reply)) {
                     s->allow_restore = true;
-                    return print_selection(*s);
+                    // Empty: remembered under another portal, which could share it (a region).
+                    if (const auto line = format(*s); !line.empty())
+                        return print_line(line);
                 }
             } else if (action == "none") {
                 // The remembered window is not open (or the app's question was already declined).
@@ -236,7 +251,7 @@ int run_picker(int *argc, char ***argv)
     json chosen = to_json(*selection);
     chosen["op"] = "chosen";
     client.send(chosen);
-    return print_selection(*selection);
+    return print_line(format(*selection));
 }
 
 int screenshot(int *argc, char ***argv, const char *file)
@@ -245,10 +260,10 @@ int screenshot(int *argc, char ***argv, const char *file)
         return 77;
     std::vector<bs::Output> outputs{{"DP-1", "Dell Inc. DELL U2720Q", 3840, 2160, 60000},
                                     {"HDMI-A-1", "LG Electronics 27GL850", 2560, 1440, 144000}};
-    std::vector<bs::Toplevel> windows{{1, "firefox", "Mozilla Firefox", 0x1},
-                                      {2, "kitty", "~/projects — nvim", 0x2},
-                                      {3, "org.gnome.Nautilus", "Downloads", 0x3},
-                                      {4, "steam_app_1245620", "ELDEN RING", 0x4}};
+    std::vector<bs::Toplevel> windows{{1, "firefox", "Mozilla Firefox", 0x1, {}},
+                                      {2, "kitty", "~/projects — nvim", 0x2, {}},
+                                      {3, "org.gnome.Nautilus", "Downloads", 0x3, {}},
+                                      {4, "steam_app_1245620", "ELDEN RING", 0x4, {}}};
     bs::PickContext context;
     context.app = "obs";
     context.remembered = true;
@@ -289,6 +304,9 @@ int screenshot(int *argc, char ***argv, const char *file)
 
 int main(int argc, char **argv)
 {
+    bool wlr = false;
+    for (int i = 1; i < argc; ++i)
+        wlr = wlr || !std::strcmp(argv[i], "-w") || !std::strcmp(argv[i], "--wlr");
     for (int i = 1; i < argc; ++i) {
         const char *a = argv[i];
         const auto is = [&](const char *shrt, const char *lng) { return !std::strcmp(a, shrt) || !std::strcmp(a, lng); };
@@ -300,8 +318,10 @@ int main(int argc, char **argv)
             std::puts("better-selector " BS_VERSION);
             return 0;
         }
+        if (is("-w", "--wlr"))
+            continue;
         if (is("-l", "--list"))
-            return list();
+            return list(wlr);
         if (is("-d", "--daemon"))
             return run_daemon();
         if (is("-s", "--status"))
@@ -321,5 +341,5 @@ int main(int argc, char **argv)
         usage();
         return 2;
     }
-    return run_picker(&argc, &argv);
+    return run_picker(&argc, &argv, wlr);
 }

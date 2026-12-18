@@ -35,7 +35,7 @@ std::vector<Toplevel> parse_window_list(std::string_view list)
     while (!list.empty()) {
         if (!take(list, "[HC>]", handle) || !take(list, "[HT>]", cls) || !take(list, "[HE>]", title))
             break;
-        Toplevel t{to_u64(handle), std::string(cls), std::string(title), 0};
+        Toplevel t{to_u64(handle), std::string(cls), std::string(title), 0, {}};
         // Newer xdph appends "<address>[HA>]" before the next entry.
         auto next_hc = list.find("[HC>]");
         auto ha = list.find("[HA>]");
@@ -160,6 +160,17 @@ std::string format_selection(const Selection &s)
         break;
     }
     return line;
+}
+
+std::string format_selection_wlr(const Selection &s, const std::vector<Toplevel> &windows)
+{
+    if (s.kind == Selection::Kind::Screen && !s.output.empty())
+        return "Monitor: " + s.output;
+    if (s.kind == Selection::Kind::Window)
+        for (const auto &w : windows)
+            if (w.handle == s.window && !w.identifier.empty())
+                return "Window: " + w.identifier;
+    return {};
 }
 
 } // namespace bs

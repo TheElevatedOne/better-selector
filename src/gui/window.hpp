@@ -17,6 +17,8 @@ struct PickContext {
     std::string missing;       // the remembered target that is not there right now
     std::optional<Selection> suggestion; // what the app got the last time, preselected
     bool allow_restore = true;
+    bool regions = true;       // the portal can share a part of a screen
+    bool restore_choice = true; // the portal lets the picker decide about restore tokens
 };
 
 // The picker window: tabs for screens, windows, workspaces (when xdph offers any) and regions.

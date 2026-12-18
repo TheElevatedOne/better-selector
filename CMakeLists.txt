@@ -19,15 +19,33 @@ option(BS_BUILD_TESTS "Build the unit tests" ON)
 set(BS_WARN -Wall -Wextra)
 
 # The xdph picker protocol, Wayland and Hyprland queries, the bindings and the daemon (no GTK).
+# Wayland protocols that are not part of libwayland (the XML is in protocols/).
+pkg_get_variable(WAYLAND_SCANNER wayland-scanner wayland_scanner)
+set(BS_PROTOCOL_DIR ${CMAKE_CURRENT_BINARY_DIR}/protocols)
+file(MAKE_DIRECTORY ${BS_PROTOCOL_DIR})
+set(BS_PROTOCOL_SOURCES)
+foreach(protocol ext-foreign-toplevel-list-v1)
+  set(xml ${CMAKE_CURRENT_SOURCE_DIR}/protocols/${protocol}.xml)
+  add_custom_command(
+    OUTPUT ${BS_PROTOCOL_DIR}/${protocol}-client-protocol.h ${BS_PROTOCOL_DIR}/${protocol}-protocol.c
+    COMMAND ${WAYLAND_SCANNER} client-header ${xml} ${BS_PROTOCOL_DIR}/${protocol}-client-protocol.h
+    COMMAND ${WAYLAND_SCANNER} private-code ${xml} ${BS_PROTOCOL_DIR}/${protocol}-protocol.c
+    DEPENDS ${xml} VERBATIM)
+  list(APPEND BS_PROTOCOL_SOURCES ${BS_PROTOCOL_DIR}/${protocol}-client-protocol.h
+       ${BS_PROTOCOL_DIR}/${protocol}-protocol.c)
+endforeach()
+
 add_library(bscore STATIC
+  ${BS_PROTOCOL_SOURCES}
   src/core/picker.cpp
   src/core/outputs.cpp
+  src/core/toplevels.cpp
   src/core/model.cpp
   src/core/hypr.cpp
   src/core/client.cpp
   src/daemon/daemon.cpp
 )
-target_include_directories(bscore PUBLIC src/core src/daemon)
+target_include_directories(bscore PUBLIC src/core src/daemon PRIVATE ${BS_PROTOCOL_DIR})
 target_link_libraries(bscore PUBLIC PkgConfig::WAYLAND PkgConfig::GIO nlohmann_json::nlohmann_json)
 target_compile_options(bscore PRIVATE ${BS_WARN})
 

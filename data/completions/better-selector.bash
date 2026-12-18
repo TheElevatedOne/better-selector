@@ -14,6 +14,6 @@ _better_selector()
             COMPREPLY=($(compgen -f -- "$cur"))
             return ;;
     esac
-    COMPREPLY=($(compgen -W '-d --daemon -s --status -b --bindings -f --forget -l --list --screenshot --allow-token -v --version -h --help' -- "$cur"))
+    COMPREPLY=($(compgen -W '-w --wlr -d --daemon -s --status -b --bindings -f --forget -l --list --screenshot --allow-token -v --version -h --help' -- "$cur"))
 }
 complete -F _better_selector better-selector

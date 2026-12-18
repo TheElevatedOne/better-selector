@@ -287,6 +287,18 @@ void test_workspaces()
     s.workspace = 9;
     s.allow_restore = true;
     CHECK(bs::format_selection(s) == "[SELECTION]r/workspace-id:9");
+
+    // The wlr portal takes a screen or a window, named by its toplevel identifier.
+    const std::vector<bs::Toplevel> toplevels{{1, "kitty", "logs", 0, "abc123"}, {2, "firefox", "News", 0, "def456"}};
+    CHECK(bs::format_selection_wlr(s, toplevels).empty());
+    s.kind = bs::Selection::Kind::Window;
+    s.window = 2;
+    CHECK(bs::format_selection_wlr(s, toplevels) == "Window: def456");
+    s.window = 5;
+    CHECK(bs::format_selection_wlr(s, toplevels).empty());
+    s.kind = bs::Selection::Kind::Screen;
+    s.output = "DP-1";
+    CHECK(bs::format_selection_wlr(s, toplevels) == "Monitor: DP-1");
     CHECK(bs::hypr::parse_workspaces(R"([{"id":1,"name":"1"},{"id":-98,"name":"special:magic"}])") ==
           (std::vector<std::string>{"1", "special:magic"}));
 

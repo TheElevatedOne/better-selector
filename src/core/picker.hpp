@@ -15,6 +15,7 @@ struct Toplevel {
     std::string app_class;
     std::string title;
     std::uint64_t address = 0; // Hyprland window address (0 if xdph didn't send it)
+    std::string identifier;    // ext-foreign-toplevel-list-v1 identifier, when the list comes from there
 };
 
 // Parses "<handle>[HC>]<class>[HT>]<title>[HE>]<address>[HA>]..." (older xdph omits the address).
@@ -51,5 +52,10 @@ struct Selection {
 };
 
 std::string format_selection(const Selection &s);
+
+// The same for xdg-desktop-portal-wlr's "simple" chooser: "Monitor: <output>" or "Window: <identifier>".
+// `windows` is the list the selection's handle is from. Empty for what xdpw cannot share (a region, a
+// workspace) or an unknown window.
+std::string format_selection_wlr(const Selection &s, const std::vector<Toplevel> &windows);
 
 } // namespace bs

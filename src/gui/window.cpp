@@ -104,13 +104,15 @@ PickerWindow::PickerWindow(std::vector<Output> outputs, std::vector<Toplevel> wi
     if (!workspaces_.empty())
         workspaces_page_ = gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), build_workspaces_page(),
                                                     gtk_label_new("Workspaces"));
-    gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), build_region_page(), gtk_label_new("Region"));
+    if (context_.regions)
+        gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), build_region_page(), gtk_label_new("Region"));
     gtk_box_pack_start(GTK_BOX(vbox), notebook_, TRUE, TRUE, 0);
 
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     restore_check_ = gtk_check_button_new_with_label("Let the app restore this share without asking");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(restore_check_), context_.allow_restore);
     gtk_box_pack_start(GTK_BOX(bar), restore_check_, FALSE, FALSE, 0);
+    gtk_widget_set_no_show_all(restore_check_, !context_.restore_choice);
     GtkWidget *share = gtk_button_new_with_label("Share");
     GtkWidget *cancel = gtk_button_new_with_label("Cancel");
     gtk_style_context_add_class(gtk_widget_get_style_context(share), "suggested-action");

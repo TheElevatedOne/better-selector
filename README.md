@@ -2,7 +2,8 @@
 
 ![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356)
 
-A screen-share picker for [xdg-desktop-portal-hyprland][xdph] that remembers. It replaces the dialog that
+A screen-share picker for [xdg-desktop-portal-hyprland][xdph] (and, untested so far,
+[xdg-desktop-portal-wlr][xdpw]) that remembers. It replaces the dialog that
 OBS, Discord, browsers and every other Wayland app open when they want to capture a window or a screen, and
 answers for you when it already knows the answer, the way capture works on Windows.
 
@@ -55,6 +56,8 @@ asked. You can override that per program.
 ## Installation
 
 Requirements: Hyprland with xdg-desktop-portal-hyprland, GTK 3. `slurp` is optional (region sharing).
+Sway, river, labwc and other compositors that use xdg-desktop-portal-wlr: see
+[Other compositors](#other-compositors).
 
 ### Arch Linux
 
@@ -100,18 +103,36 @@ makepkg -si
 
 More about the portal side is in [docs/xdph.md](docs/xdph.md).
 
+### Other compositors
+
+**xdg-desktop-portal-wlr** (Sway, river, labwc, Wayfire, ...) can start a chooser of your choice. In
+`~/.config/xdg-desktop-portal-wlr/config`:
+
+```ini
+[screencast]
+chooser_type = simple
+chooser_cmd = better-selector --wlr
+```
+
+Start the daemon with your session (`better-selector --daemon` or the systemd unit) and restart the portal.
+Windows are offered when the compositor has `ext-foreign-toplevel-list-v1` and your xdpw can share windows
+(`man 5 xdg-desktop-portal-wlr` then lists `Window:` for choosers). There is no Region and no Workspaces
+tab: xdpw takes a screen or a window. This mode is written from xdpw's documentation and has not run under
+xdpw yet; `better-selector --wlr --list` shows what it would offer.
+
+**Plasma, GNOME, niri with the GNOME portal, COSMIC**: their portals bring their own dialog and have no
+setting for another picker, so better-selector does not work there.
+
 ## Usage
 
 ```
 Usage: better-selector [OPTION]
-Screen-share picker for xdg-desktop-portal-hyprland that remembers what each app shares.
-Without an option it is the picker: it prints "[SELECTION]<flags>/<target>" to stdout,
-or nothing when cancelled.
+Screen-share picker for xdg-desktop-portal-hyprland and xdg-desktop-portal-wlr that remembers
+what each app shares. Without an option it is the picker of xdph: it prints
+"[SELECTION]<flags>/<target>" to stdout, or nothing when cancelled.
 
-  -d, --daemon          run the background part (watches portal requests, keeps the bindings)
-  -s, --status          show what the daemon knows: sessions and bindings
-  -b, --bindings        list the remembered sources
-  -f, --forget ID       forget a remembered source
+  -w, --wlr             be the chooser of xdg-desktop-portal-wlr (chooser_type=simple):
+                        prints "Monitor: <output>" or "Window: <identifier>"
   -l, --list            print the screens, windows and workspaces the picker would offer
       --screenshot FILE render the picker with sample data to a PNG file
       --allow-token     accepted for xdph (allow_token_by_default); restoring is on by default
@@ -171,6 +192,10 @@ The bindings are in `~/.local/state/better-selector/state.json`.
   dialog.
 - **An empty workspace does not exist in Hyprland.** A source bound to a workspace waits, like one for a
   closed window, until a window is on that workspace again.
+- **Workspaces need a compositor that can capture one.** Today that is Hyprland. Plasma (its "workspace" is
+  all screens together), niri, GNOME and the wlr portal have no such capture, so no picker can offer it there.
+- **Outside Hyprland** a window is known by its class and title only (no program, no exact window), and
+  there is no notification when a remembered window opens again.
 - Window thumbnails are not implemented.
 - Not tested against real OBS and Discord sessions yet; the tests drive the real picker and daemon between a
   fake portal and a fake xdph on a private bus.
@@ -194,4 +219,5 @@ sudo cmake --install build
 [GPL-3.0-or-later](LICENSE).
 
 [xdph]: https://github.com/hyprwm/xdg-desktop-portal-hyprland
+[xdpw]: https://github.com/emersion/xdg-desktop-portal-wlr
 [releases]: https://github.com/TheElevatedOne/better-selector/releases
