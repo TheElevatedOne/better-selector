@@ -62,6 +62,8 @@ json rule_to_json(const Rule &r)
         j["exe"] = r.exe;
         j["title"] = r.title;
         j["initial_title"] = r.initial_title;
+    } else if (r.kind == "workspace") {
+        j["workspace"] = r.workspace;
     } else {
         j["output"] = r.output;
         if (r.kind == "region")
@@ -80,6 +82,7 @@ Rule rule_from_json(const json &j)
     r.title = j.value("title", "");
     r.initial_title = j.value("initial_title", "");
     r.output = j.value("output", "");
+    r.workspace = j.value("workspace", "");
     if (j.contains("rect") && j["rect"].is_array() && j["rect"].size() == 4) {
         r.x = j["rect"][0].get<int>();
         r.y = j["rect"][1].get<int>();
@@ -155,6 +158,8 @@ std::string describe(const Rule &rule)
 {
     if (rule.kind == "screen")
         return "screen " + rule.output;
+    if (rule.kind == "workspace")
+        return "workspace " + rule.workspace;
     if (rule.kind == "region") {
         std::ostringstream o;
         o << "region " << rule.output << " " << rule.w << "x" << rule.h << "+" << rule.x << "+" << rule.y;

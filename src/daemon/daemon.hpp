@@ -15,6 +15,7 @@
 #include <nlohmann/json.hpp>
 
 #include "model.hpp"
+#include "picker.hpp"
 
 namespace bs {
 
@@ -55,8 +56,9 @@ public:
 
     void handle_bus_event(const BusEvent &ev);
     void window_closed(std::uint64_t address);
-    // Looks for the windows that waiting bindings want; `windows` is Hyprland's current list.
-    void evaluate_waiting(const std::vector<WindowInfo> &windows);
+    void workspace_destroyed(const std::string &name);
+    // Looks for the windows and workspaces that waiting bindings want; both lists are Hyprland's current ones.
+    void evaluate_waiting(const std::vector<WindowInfo> &windows, const std::vector<std::string> &workspaces = {});
 
     nlohmann::json status() const;
 
@@ -69,6 +71,7 @@ public:
     std::function<void(const std::string &summary, const std::string &body)> notify;
     std::function<std::int64_t()> now_ms;
     std::function<std::vector<WindowInfo>()> hypr_clients;
+    std::function<std::vector<std::string>()> hypr_workspaces;
 
 private:
     struct Conn;
@@ -133,6 +136,7 @@ struct PickState {
     AppPolicy::Mode mode = AppPolicy::Mode::Ask;
     std::string binding; // the binding that was looked for, if any
     std::vector<WindowInfo> windows;
+    std::vector<Workspace> workspaces;
 };
 
 } // namespace bs

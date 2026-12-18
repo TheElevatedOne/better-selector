@@ -29,7 +29,7 @@ void usage()
               "  -s, --status          show what the daemon knows: sessions and bindings\n"
               "  -b, --bindings        list the remembered sources\n"
               "  -f, --forget ID       forget a remembered source\n"
-              "  -l, --list            print the screens and windows the picker would offer\n"
+              "  -l, --list            print the screens, windows and workspaces the picker would offer\n"
               "      --screenshot FILE render the picker with sample data to a PNG file\n"
               "      --allow-token     accepted for xdph (allow_token_by_default); restoring is on by default\n"
               "  -v, --version         show the version\n"
@@ -44,6 +44,12 @@ int list()
     for (const auto &w : bs::window_list_from_env())
         std::printf("window  %-10llu %s  %s\n", static_cast<unsigned long long>(w.handle), w.app_class.c_str(),
                     w.title.c_str());
+    for (const auto &w : bs::workspace_list_from_env()) {
+        std::string on;
+        for (const auto &output : w.outputs)
+            on += (on.empty() ? "" : ",") + output;
+        std::printf("workspace  %-7llu %s  %s\n", static_cast<unsigned long long>(w.id), w.name.c_str(), on.c_str());
+    }
     return 0;
 }
 
@@ -142,6 +148,8 @@ json to_json(const bs::Selection &s)
     case bs::Selection::Kind::Region:
         return {{"kind", "region"}, {"output", s.region.output}, {"x", s.region.x}, {"y", s.region.y},
                 {"w", s.region.w},  {"h", s.region.h}};
+    case bs::Selection::Kind::Workspace:
+        return {{"kind", "workspace"}, {"id", s.workspace}};
     }
     return {};
 }
@@ -156,6 +164,9 @@ std::optional<bs::Selection> from_json(const json &j)
     } else if (kind == "screen") {
         s.kind = bs::Selection::Kind::Screen;
         s.output = j.value("output", "");
+    } else if (kind == "workspace") {
+        s.kind = bs::Selection::Kind::Workspace;
+        s.workspace = j.value("id", std::uint64_t{0});
     } else if (kind == "region") {
         s.kind = bs::Selection::Kind::Region;
         s.region = {j.value("output", ""), j.value("x", 0), j.value("y", 0), j.value("w", 0), j.value("h", 0)};
@@ -176,6 +187,7 @@ int run_picker(int *argc, char ***argv)
 {
     const auto toplevels = bs::window_list_from_env();
     const auto outputs = bs::list_outputs();
+    const auto workspaces = bs::workspace_list_from_env();
     bs::PickContext context;
     bs::Client client;
 
@@ -185,7 +197,10 @@ int run_picker(int *argc, char ***argv)
             windows.push_back({{"handle", w.handle}, {"class", w.app_class}, {"title", w.title}, {"address", w.address}});
         for (const auto &o : outputs)
             names.push_back(o.name);
-        json pick{{"op", "pick"}, {"windows", windows}, {"outputs", names}};
+        json shared_workspaces = json::array();
+        for (const auto &w : workspaces)
+            shared_workspaces.push_back({{"id", w.id}, {"name", w.name}});
+        json pick{{"op", "pick"}, {"windows", windows}, {"outputs", names}, {"workspaces", shared_workspaces}};
         if (const char *his = std::getenv("HYPRLAND_INSTANCE_SIGNATURE"))
             pick["his"] = his;
         client.send(pick);
@@ -209,7 +224,7 @@ int run_picker(int *argc, char ***argv)
     }
 
     gtk_init(argc, argv);
-    bs::PickerWindow win(outputs, toplevels, context);
+    bs::PickerWindow win(outputs, toplevels, workspaces, context);
     auto selection = win.run();
     if (!selection) {
         client.send({{"op", "cancelled"}});
@@ -241,7 +256,14 @@ int screenshot(int *argc, char ***argv, const char *file)
     suggestion.kind = bs::Selection::Kind::Window;
     suggestion.window = 2;
     context.suggestion = suggestion;
-    static bs::PickerWindow *win = new bs::PickerWindow(outputs, windows, context);
+    std::vector<bs::Workspace> workspaces{{1, "1", {"DP-1"}}, {2, "2", {"HDMI-A-1"}}, {3, "games", {"DP-1"}}};
+    if (std::getenv("BS_SCREENSHOT_WORKSPACES")) {
+        bs::Selection ws;
+        ws.kind = bs::Selection::Kind::Workspace;
+        ws.workspace = 3;
+        context.suggestion = ws;
+    }
+    static bs::PickerWindow *win = new bs::PickerWindow(outputs, windows, workspaces, context);
     gtk_widget_show(win->widget());
     static int result = 1;
     g_timeout_add(

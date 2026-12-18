@@ -48,6 +48,88 @@ std::vector<Toplevel> parse_window_list(std::string_view list)
     return out;
 }
 
+namespace {
+
+// Cuts "<number><sep>" off the front of `s`.
+bool take_number(std::string_view &s, char sep, std::uint64_t &out)
+{
+    const auto pos = s.find(sep);
+    if (pos == std::string_view::npos || pos == 0)
+        return false;
+    const auto parsed = std::from_chars(s.data(), s.data() + pos, out);
+    if (parsed.ec != std::errc{} || parsed.ptr != s.data() + pos)
+        return false;
+    s.remove_prefix(pos + 1);
+    return true;
+}
+
+// Cuts "<length>:<text>" off the front of `s`.
+bool take_sized(std::string_view &s, std::string &out)
+{
+    std::uint64_t length = 0;
+    if (!take_number(s, ':', length) || length > s.size())
+        return false;
+    out.assign(s.substr(0, length));
+    s.remove_prefix(length);
+    return true;
+}
+
+bool take_literal(std::string_view &s, std::string_view literal)
+{
+    if (!s.starts_with(literal))
+        return false;
+    s.remove_prefix(literal.size());
+    return true;
+}
+
+} // namespace
+
+std::vector<Workspace> parse_workspace_list(std::string_view list)
+{
+    std::vector<Workspace> out;
+    while (!list.empty()) {
+        Workspace ws;
+        std::string_view id;
+        std::uint64_t count = 0;
+        if (!take(list, "[HN>]", id) || !take_sized(list, ws.name) || !take_literal(list, "[HM>]") ||
+            !take_number(list, ':', count))
+            break;
+        ws.id = to_u64(id);
+        bool ok = ws.id != 0;
+        for (std::uint64_t i = 0; ok && i < count; ++i) {
+            std::string output;
+            ok = take_sized(list, output);
+            if (ok)
+                ws.outputs.push_back(std::move(output));
+        }
+        if (!ok || !take_literal(list, "[HE>]"))
+            break;
+        out.push_back(std::move(ws));
+    }
+    return out;
+}
+
+std::vector<Workspace> parse_workspace_list_v2(std::string_view list)
+{
+    std::vector<Workspace> out;
+    while (!list.empty()) {
+        Workspace ws;
+        if (!take_sized(list, ws.name) || !take_literal(list, ":") || !take_number(list, ';', ws.id) || ws.id == 0)
+            break;
+        out.push_back(std::move(ws));
+    }
+    return out;
+}
+
+std::vector<Workspace> workspace_list_from_env()
+{
+    if (const char *v3 = std::getenv("XDPH_WORKSPACE_SHARING_LIST_V3"); v3 && *v3)
+        return parse_workspace_list(v3);
+    if (const char *v2 = std::getenv("XDPH_WORKSPACE_SHARING_LIST_V2"); v2 && *v2)
+        return parse_workspace_list_v2(v2);
+    return {};
+}
+
 std::vector<Toplevel> window_list_from_env()
 {
     const char *env = std::getenv("XDPH_WINDOW_SHARING_LIST");
@@ -72,6 +154,9 @@ std::string format_selection(const Selection &s)
         line += "region:" + s.region.output + '@' + std::to_string(std::max(0, s.region.x)) + ',' +
                 std::to_string(std::max(0, s.region.y)) + ',' + std::to_string(std::max(1, s.region.w)) + ',' +
                 std::to_string(std::max(1, s.region.h));
+        break;
+    case Selection::Kind::Workspace:
+        line += "workspace-id:" + std::to_string(s.workspace);
         break;
     }
     return line;

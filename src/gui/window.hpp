@@ -19,17 +19,19 @@ struct PickContext {
     bool allow_restore = true;
 };
 
-// The picker window: tabs for screens, windows and regions.
+// The picker window: tabs for screens, windows, workspaces (when xdph offers any) and regions.
 // run() blocks until the user picks something or cancels.
 class PickerWindow {
 public:
-    PickerWindow(std::vector<Output> outputs, std::vector<Toplevel> windows, PickContext context);
+    PickerWindow(std::vector<Output> outputs, std::vector<Toplevel> windows, std::vector<Workspace> workspaces,
+                 PickContext context);
     std::optional<Selection> run();
     GtkWidget *widget() const { return window_; }
 
 private:
     GtkWidget *build_screens_page();
     GtkWidget *build_windows_page();
+    GtkWidget *build_workspaces_page();
     GtkWidget *build_region_page();
     void accept();
     void cancel();
@@ -39,11 +41,14 @@ private:
 
     std::vector<Output> outputs_;
     std::vector<Toplevel> windows_;
+    std::vector<Workspace> workspaces_;
     PickContext context_;
     GtkWidget *window_ = nullptr;
     GtkWidget *notebook_ = nullptr;
     GtkWidget *screens_list_ = nullptr;
     GtkWidget *windows_list_ = nullptr;
+    GtkWidget *workspaces_list_ = nullptr;
+    int workspaces_page_ = -1; // the tab's index, -1 without workspace sharing
     GtkWidget *restore_check_ = nullptr;
     std::optional<Selection> result_;
 };

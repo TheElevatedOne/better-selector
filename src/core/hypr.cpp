@@ -116,6 +116,24 @@ std::vector<WindowInfo> clients(const std::string &dir)
     return list;
 }
 
+std::vector<std::string> parse_workspaces(const std::string &json_text)
+{
+    std::vector<std::string> out;
+    const json j = json::parse(json_text, nullptr, false);
+    if (!j.is_array())
+        return out;
+    for (const auto &w : j)
+        if (w.is_object() && w.contains("name") && w["name"].is_string())
+            out.push_back(w["name"].get<std::string>());
+    return out;
+}
+
+std::vector<std::string> workspaces(const std::string &dir)
+{
+    const auto reply = request(dir, "j/workspaces");
+    return reply ? parse_workspaces(*reply) : std::vector<std::string>{};
+}
+
 std::string exe_of(int pid)
 {
     if (pid <= 0)

@@ -45,9 +45,16 @@ std::uint32_t lookup_u32(GVariant *dict, const char *key)
 }
 
 // The picker answer for `rule` among what can be shared right now; null when its target is not there.
-json resolve(const Rule &rule, const std::vector<WindowInfo> &windows, const std::vector<std::string> &outputs,
+json resolve(const Rule &rule, const PickState &state, const std::vector<std::string> &outputs,
              std::uint64_t last_address, std::uint64_t *address)
 {
+    const auto &windows = state.windows;
+    if (rule.kind == "workspace") {
+        for (const auto &ws : state.workspaces)
+            if (ws.name == rule.workspace)
+                return {{"kind", "workspace"}, {"id", ws.id}};
+        return nullptr;
+    }
     if (rule.kind == "window") {
         const WindowInfo *w = best_match(rule, windows, last_address);
         if (!w)
@@ -116,6 +123,11 @@ Daemon::Daemon() : config(config_path()), db(state_path())
         if (hypr_dir_.empty())
             hypr_dir_ = hypr::instance_dir();
         return hypr::clients(hypr_dir_);
+    };
+    hypr_workspaces = [this] {
+        if (hypr_dir_.empty())
+            hypr_dir_ = hypr::instance_dir();
+        return hypr::workspaces(hypr_dir_);
     };
 }
 
@@ -415,6 +427,9 @@ json Daemon::decide(const json &msg, PickState &state)
     for (const auto &o : msg.value("outputs", json::array()))
         if (o.is_string())
             outputs.push_back(o.get<std::string>());
+    for (const auto &w : msg.value("workspaces", json::array()))
+        if (w.is_object() && w.value("id", std::uint64_t{0}))
+            state.workspaces.push_back({w.value("id", std::uint64_t{0}), w.value("name", ""), {}});
 
     const auto ask = [&](const std::string &app, AppPolicy::Mode mode, const std::string &missing) {
         json reply{{"action", "ask"}, {"app", app}, {"mode", mode == AppPolicy::Mode::Remember ? "remember" : "ask"}};
@@ -422,7 +437,7 @@ json Daemon::decide(const json &msg, PickState &state)
             reply["missing"] = missing;
         const auto last = db.last.find(app);
         if (last != db.last.end()) {
-            const json suggestion = resolve(last->second, state.windows, outputs, 0, nullptr);
+            const json suggestion = resolve(last->second, state, outputs, 0, nullptr);
             if (!suggestion.is_null())
                 reply["suggest"] = suggestion;
         }
@@ -453,7 +468,7 @@ json Daemon::decide(const json &msg, PickState &state)
         // The source asks again: whatever it shared before is over.
         active_.erase(b->id);
         std::uint64_t address = 0;
-        json selection = resolve(b->rule, state.windows, outputs, last_address_[b->id], &address);
+        json selection = resolve(b->rule, state, outputs, last_address_[b->id], &address);
         if (!selection.is_null()) {
             s->binding = b->id;
             s->address = address;
@@ -478,7 +493,7 @@ json Daemon::decide(const json &msg, PickState &state)
         if (answer->second.cancelled)
             return {{"action", "none"}};
         std::uint64_t address = 0;
-        json selection = resolve(answer->second.rule, state.windows, outputs, answer->second.address, &address);
+        json selection = resolve(answer->second.rule, state, outputs, answer->second.address, &address);
         const bool same_window = answer->second.rule.kind != "window" || address == answer->second.address;
         if (!selection.is_null() && same_window) {
             s->address = address;
@@ -502,6 +517,14 @@ void Daemon::chosen(const json &msg, const PickState &state)
             return;
         rule = rule_from_window(*it);
         address = it->address;
+    } else if (kind == "workspace") {
+        const auto id = msg.value("id", std::uint64_t{0});
+        const auto it = std::find_if(state.workspaces.begin(), state.workspaces.end(),
+                                     [&](const Workspace &w) { return w.id == id; });
+        if (it == state.workspaces.end())
+            return;
+        rule.kind = kind;
+        rule.workspace = it->name;
     } else if (kind == "screen" || kind == "region") {
         rule.kind = kind;
         rule.output = msg.value("output", "");
@@ -560,7 +583,21 @@ void Daemon::window_closed(std::uint64_t address)
     }
 }
 
-void Daemon::evaluate_waiting(const std::vector<WindowInfo> &current)
+void Daemon::workspace_destroyed(const std::string &name)
+{
+    for (auto it = active_.begin(); it != active_.end();) {
+        const Binding *b = db.by_id(it->first);
+        if (b && b->rule.kind == "workspace" && b->rule.workspace == name) {
+            if (process_alive(it->second.pid))
+                waiting_[it->first] = it->second.pid;
+            it = active_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void Daemon::evaluate_waiting(const std::vector<WindowInfo> &current, const std::vector<std::string> &workspaces)
 {
     auto windows = current;
     for (auto &w : windows)
@@ -571,13 +608,19 @@ void Daemon::evaluate_waiting(const std::vector<WindowInfo> &current)
             it = waiting_.erase(it);
             continue;
         }
-        const WindowInfo *w = best_match(b->rule, windows, last_address_[b->id]);
-        if (!w) {
+        std::string what;
+        if (b->rule.kind == "workspace") {
+            if (std::find(workspaces.begin(), workspaces.end(), b->rule.workspace) != workspaces.end())
+                what = "workspace " + b->rule.workspace;
+        } else if (const WindowInfo *w = best_match(b->rule, windows, last_address_[b->id])) {
+            what = w->title.empty() ? w->cls : w->title;
+        }
+        if (what.empty()) {
             ++it;
             continue;
         }
         reloads_[it->second] = {b->id, now_ms() + kReloadWindowMs};
-        notify(b->app + ": " + (w->title.empty() ? w->cls : w->title) + " is open again",
+        notify(b->app + ": " + what + " is open again",
                "Reload the capture source in " + b->app + " and it is picked without asking.");
         it = waiting_.erase(it);
     }
@@ -593,7 +636,7 @@ void Daemon::schedule_waiting_check()
         +[](gpointer data) -> gboolean {
             auto *self = static_cast<Daemon *>(data);
             self->waiting_check_ = 0;
-            self->evaluate_waiting(self->hypr_clients());
+            self->evaluate_waiting(self->hypr_clients(), self->hypr_workspaces());
             return G_SOURCE_REMOVE;
         },
         this);
@@ -653,7 +696,10 @@ void Daemon::on_hypr_line(GObject *source, GAsyncResult *res, gpointer data)
     const std::string event = line;
     if (event.rfind("closewindow>>", 0) == 0)
         self->window_closed(std::strtoull(event.c_str() + 13, nullptr, 16));
-    else if (event.rfind("openwindow>>", 0) == 0 || event.rfind("windowtitle", 0) == 0)
+    else if (event.rfind("destroyworkspace>>", 0) == 0)
+        self->workspace_destroyed(event.substr(18));
+    else if (event.rfind("openwindow>>", 0) == 0 || event.rfind("windowtitle", 0) == 0 ||
+             event.rfind("createworkspace>>", 0) == 0 || event.rfind("renameworkspace>>", 0) == 0)
         self->schedule_waiting_check();
     g_data_input_stream_read_line_async(self->hypr_in_, G_PRIORITY_DEFAULT, nullptr, on_hypr_line, self);
 }

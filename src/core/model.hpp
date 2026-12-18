@@ -22,9 +22,11 @@ struct WindowInfo {
 
 // How to find a share target again.
 struct Rule {
-    std::string kind = "window"; // "window", "screen" or "region"
+    std::string kind = "window"; // "window", "screen", "region" or "workspace"
     // window
     std::string cls, initial_class, exe, title, initial_title;
+    // workspace: its name (xdph's id for it changes)
+    std::string workspace;
     // screen and region
     std::string output;
     int x = 0, y = 0, w = 0, h = 0;

@@ -9,7 +9,8 @@ namespace bs {
 
 namespace {
 
-enum Page { PageScreens, PageWindows, PageRegion };
+// The workspaces tab (when there is one) and the region tab follow these two.
+enum Page { PageScreens, PageWindows };
 
 const char *kCss = R"(
 * { border-radius: 0; }
@@ -54,8 +55,10 @@ void select_row(GtkWidget *list, int index)
 
 } // namespace
 
-PickerWindow::PickerWindow(std::vector<Output> outputs, std::vector<Toplevel> windows, PickContext context)
-    : outputs_(std::move(outputs)), windows_(std::move(windows)), context_(std::move(context))
+PickerWindow::PickerWindow(std::vector<Output> outputs, std::vector<Toplevel> windows,
+                           std::vector<Workspace> workspaces, PickContext context)
+    : outputs_(std::move(outputs)), windows_(std::move(windows)), workspaces_(std::move(workspaces)),
+      context_(std::move(context))
 {
     GtkCssProvider *css = gtk_css_provider_new();
     gtk_css_provider_load_from_data(css, kCss, -1, nullptr);
@@ -97,6 +100,10 @@ PickerWindow::PickerWindow(std::vector<Output> outputs, std::vector<Toplevel> wi
     notebook_ = gtk_notebook_new();
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), build_screens_page(), gtk_label_new("Screens"));
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), build_windows_page(), gtk_label_new("Windows"));
+    // Only where the compositor and xdph can capture a workspace.
+    if (!workspaces_.empty())
+        workspaces_page_ = gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), build_workspaces_page(),
+                                                    gtk_label_new("Workspaces"));
     gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), build_region_page(), gtk_label_new("Region"));
     gtk_box_pack_start(GTK_BOX(vbox), notebook_, TRUE, TRUE, 0);
 
@@ -131,11 +138,18 @@ PickerWindow::PickerWindow(std::vector<Output> outputs, std::vector<Toplevel> wi
                 page = PageScreens;
                 select_row(screens_list_, static_cast<int>(it - outputs_.begin()));
             }
+        } else if (s.kind == Selection::Kind::Workspace && workspaces_page_ >= 0) {
+            const auto it = std::find_if(workspaces_.begin(), workspaces_.end(),
+                                         [&](const Workspace &w) { return w.id == s.workspace; });
+            if (it != workspaces_.end()) {
+                page = workspaces_page_;
+                select_row(workspaces_list_, static_cast<int>(it - workspaces_.begin()));
+            }
         }
     }
     gtk_widget_show_all(vbox);
     gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_), page);
-    GtkWidget *list = page == PageWindows ? windows_list_ : screens_list_;
+    GtkWidget *list = page == PageWindows ? windows_list_ : page == PageScreens ? screens_list_ : workspaces_list_;
     if (GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(list)))
         gtk_widget_grab_focus(GTK_WIDGET(row));
 }
@@ -192,6 +206,22 @@ GtkWidget *PickerWindow::build_windows_page()
     return scrolled(windows_list_);
 }
 
+GtkWidget *PickerWindow::build_workspaces_page()
+{
+    workspaces_list_ = gtk_list_box_new();
+    for (const auto &w : workspaces_) {
+        std::string on;
+        for (const auto &output : w.outputs)
+            on += (on.empty() ? "on " : ", ") + output;
+        gtk_list_box_insert(GTK_LIST_BOX(workspaces_list_), make_row("view-grid-symbolic", "Workspace " + w.name, on),
+                            -1);
+    }
+    select_row(workspaces_list_, 0);
+    g_signal_connect_swapped(workspaces_list_, "row-activated",
+                             G_CALLBACK(+[](PickerWindow *self) { self->accept(); }), this);
+    return scrolled(workspaces_list_);
+}
+
 GtkWidget *PickerWindow::build_region_page()
 {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -243,7 +273,18 @@ void PickerWindow::accept()
 {
     Selection s;
     s.allow_restore = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(restore_check_));
-    switch (gtk_notebook_get_current_page(GTK_NOTEBOOK(notebook_))) {
+    const int page = gtk_notebook_get_current_page(GTK_NOTEBOOK(notebook_));
+    if (page == workspaces_page_) {
+        GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(workspaces_list_));
+        if (!row)
+            return;
+        s.kind = Selection::Kind::Workspace;
+        s.workspace = workspaces_[gtk_list_box_row_get_index(row)].id;
+        result_ = s;
+        gtk_main_quit();
+        return;
+    }
+    switch (page) {
     case PageScreens: {
         GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(screens_list_));
         if (!row)

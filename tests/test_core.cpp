@@ -265,6 +265,70 @@ void test_remembered_source()
     w.answered(call);
 }
 
+void test_workspaces()
+{
+    // Names may hold the delimiters and newlines: the lengths decide.
+    const auto v3 = bs::parse_workspace_list("7[HN>]1:1[HM>]1:4:DP-1[HE>]"
+                                             "9[HN>]10:a[HE>]\nb:c[HM>]2:4:DP-18:HDMI-A-1[HE>]"
+                                             "12[HN>]5:games[HM>]0:[HE>]");
+    CHECK(v3.size() == 3);
+    if (v3.size() == 3) {
+        CHECK(v3[0].id == 7 && v3[0].name == "1" && v3[0].outputs == std::vector<std::string>{"DP-1"});
+        CHECK(v3[1].id == 9 && v3[1].name == "a[HE>]\nb:c");
+        CHECK(v3[1].outputs.size() == 2 && v3[1].outputs[1] == "HDMI-A-1");
+        CHECK(v3[2].id == 12 && v3[2].name == "games" && v3[2].outputs.empty());
+    }
+    CHECK(bs::parse_workspace_list("").empty());
+    CHECK(bs::parse_workspace_list("7[HN>]5:1[HM>]0:[HE>]").empty()); // a length past the end
+    const auto v2 = bs::parse_workspace_list_v2("1:1:7;5:a:b;c:9;");
+    CHECK(v2.size() == 2 && v2[1].name == "a:b;c" && v2[1].id == 9);
+    bs::Selection s;
+    s.kind = bs::Selection::Kind::Workspace;
+    s.workspace = 9;
+    s.allow_restore = true;
+    CHECK(bs::format_selection(s) == "[SELECTION]r/workspace-id:9");
+    CHECK(bs::hypr::parse_workspaces(R"([{"id":1,"name":"1"},{"id":-98,"name":"special:magic"}])") ==
+          (std::vector<std::string>{"1", "special:magic"}));
+
+    // An OBS source bound to a workspace: found by its name, whatever id xdph gives it.
+    World w;
+    json pick = w.pick();
+    pick["workspaces"] = {{{"id", 7}, {"name", "1"}}, {{"id", 12}, {"name", "games"}}};
+    auto call = w.select("/s/1", ":1.50", 2, "");
+    bs::PickState state;
+    json reply = w.daemon.decide(pick, state);
+    CHECK(reply["action"] == "ask");
+    w.daemon.chosen({{"op", "chosen"}, {"kind", "workspace"}, {"id", 12}}, state);
+    w.answered(call);
+    w.started("/s/1", ":1.50", "TOKEN-W");
+    CHECK(w.daemon.db.bindings.size() == 1 && w.daemon.db.bindings[0].rule.kind == "workspace" &&
+          w.daemon.db.bindings[0].rule.workspace == "games");
+
+    pick["workspaces"] = {{{"id", 3}, {"name", "games"}}};
+    call = w.select("/s/2", ":1.50", 2, "TOKEN-W");
+    reply = w.daemon.decide(pick, state);
+    CHECK(reply["action"] == "select" && reply["kind"] == "workspace" && reply["id"] == 3);
+    w.answered(call);
+    w.started("/s/2", ":1.50", "TOKEN-W");
+
+    // Hyprland drops the empty workspace: the source waits and is told when it is back.
+    w.daemon.workspace_destroyed("games");
+    CHECK(w.daemon.status()["bindings"][0]["state"] == "waiting");
+    pick["workspaces"] = json::array();
+    call = w.select("/s/3", ":1.50", 2, "TOKEN-W");
+    reply = w.daemon.decide(pick, state);
+    CHECK(reply["action"] == "none");
+    w.answered(call);
+    w.daemon.evaluate_waiting({}, {"1"});
+    CHECK(w.notices.empty());
+    w.daemon.evaluate_waiting({}, {"1", "games"});
+    CHECK(w.notices.size() == 1);
+
+    // The database keeps the name.
+    bs::Database db(bs::state_path());
+    CHECK(db.bindings.size() == 1 && db.bindings[0].rule.workspace == "games");
+}
+
 void test_asking_app()
 {
     World w;
@@ -345,7 +409,7 @@ int main()
 
     test_matching();
     test_state_files(dir);
-    for (const auto test : {test_remembered_source, test_asking_app, test_request_order}) {
+    for (const auto test : {test_remembered_source, test_workspaces, test_asking_app, test_request_order}) {
         fs::remove_all(dir / "state");
         test();
     }

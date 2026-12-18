@@ -22,8 +22,8 @@ answers for you when it already knows the answer, the way capture works on Windo
 
 ## What it does
 
-- **OBS keeps its sources.** Every capture source is bound to its window (or screen, or region) the first time
-  you pick it. After that the source gets its window without a dialog: after an OBS restart, after the window
+- **OBS keeps its sources.** Every capture source is bound to its window (or screen, workspace, or region) the
+  first time you pick it. After that the source gets its window without a dialog: after an OBS restart, after the window
   was closed and opened again, after a reboot.
 - **A closed window is not a question.** When OBS starts and a bound window is not open, no dialog comes up
   and the binding is kept. When the window opens, you get a notification; reloading the source then picks it
@@ -31,6 +31,9 @@ answers for you when it already knows the answer, the way capture works on Windo
 - **Discord asks once per share.** Apps that do not keep sources are asked every time you start a share, but
   only once: Discord's second and third request for the same share get the same answer. The window you
   shared the last time is preselected, so <kbd>Enter</kbd> is enough.
+- **Workspaces can be shared** where the compositor and the portal can capture them (Hyprland with a recent
+  xdph): the picker then has a Workspaces tab. Without that support the tab is not there. A workspace is
+  remembered by its name.
 - **Windows are found again by what they are**, not by a handle that changes: window class, program
   (`/proc/<pid>/exe`), title, initial class and title, and the exact window while it stays open. With several
   windows of one program, the title decides.
@@ -109,7 +112,7 @@ or nothing when cancelled.
   -s, --status          show what the daemon knows: sessions and bindings
   -b, --bindings        list the remembered sources
   -f, --forget ID       forget a remembered source
-  -l, --list            print the screens and windows the picker would offer
+  -l, --list            print the screens, windows and workspaces the picker would offer
       --screenshot FILE render the picker with sample data to a PNG file
       --allow-token     accepted for xdph (allow_token_by_default); restoring is on by default
   -v, --version         show the version
@@ -166,7 +169,9 @@ The bindings are in `~/.local/state/better-selector/state.json`.
   and is asked.
 - The requesting program is only known while the daemon runs. A request the daemon did not see is a plain
   dialog.
-- Workspace sharing and window thumbnails are not implemented.
+- **An empty workspace does not exist in Hyprland.** A source bound to a workspace waits, like one for a
+  closed window, until a window is on that workspace again.
+- Window thumbnails are not implemented.
 - Not tested against real OBS and Discord sessions yet; the tests drive the real picker and daemon between a
   fake portal and a fake xdph on a private bus.
 

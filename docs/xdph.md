@@ -18,11 +18,18 @@ to exit and reads one line from its stdout:
 [SELECTION]<flags>/screen:<output>
 [SELECTION]<flags>/window:<handle>
 [SELECTION]<flags>/region:<output>@<x>,<y>,<w>,<h>
+[SELECTION]<flags>/workspace-id:<id>
 ```
 
 The flag `r` allows a restore token. No line means "cancelled". The windows come in the environment
 variable `XDPH_WINDOW_SHARING_LIST` as `<handle>[HC>]<class>[HT>]<title>[HE>]<address>[HA>]…`; `<address>`
 is the Hyprland window address as a decimal number.
+
+Where the compositor can capture a workspace (`hyprland_workspace_image_capture_source_manager_v1`), xdph
+also sets `XDPH_WORKSPACE_SHARING_LIST_V3` to `<id>[HN>]<len>:<name>[HM>]<count>:<len>:<output>…[HE>]…` with
+the lengths in bytes (the older `_V2` is `<len>:<name>:<id>;…`). The variable is empty without that
+support, and better-selector then shows no Workspaces tab. `<id>` is only valid while xdph runs, so
+bindings keep the name.
 
 xdph does not tell the picker which application asks. better-selector's daemon learns it from the session
 bus, as a monitor:
