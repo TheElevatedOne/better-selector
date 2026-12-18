@@ -74,7 +74,7 @@ makepkg -si
 
 ## Setup
 
-1. Tell xdph to use it. In `~/.config/hypr/xdph.conf`:
+1. Tell xdph to use it. In `~/.config/hypr/xdph.conf` (the portal's own file, still in the hyprlang format):
 
    ```ini
    screencopy {
@@ -82,10 +82,12 @@ makepkg -si
    }
    ```
 
-2. Start the daemon with your session. In your Hyprland config:
+2. Start the daemon with your session. In your Hyprland config (`~/.config/hypr/hyprland.lua`):
 
-   ```ini
-   exec-once = better-selector --daemon
+   ```lua
+   hl.on("hyprland.start", function()
+       hl.exec_cmd("better-selector --daemon")
+   end)
    ```
 
    or `systemctl --user enable --now better-selector.service`. Without either, the picker starts the daemon
