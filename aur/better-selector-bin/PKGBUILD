@@ -15,9 +15,12 @@ depends=(
   'glibc'
   'gtk3'
   'wayland'
-  'xdg-desktop-portal-hyprland'
 )
-optdepends=('slurp: share a region of a screen')
+optdepends=(
+  'slurp: share a region of a screen'
+  'xdg-desktop-portal-hyprland: the portal of Hyprland, which starts the picker'
+  'xdg-desktop-portal-wlr: the portal of wlroots compositors, which starts the picker with --wlr'
+)
 provides=("$_pkgname=$pkgver")
 conflicts=("$_pkgname")
 # The release binary is built on Arch Linux by the GitHub workflow and already stripped.

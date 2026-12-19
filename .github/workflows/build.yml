@@ -1,14 +1,13 @@
-# Builds better-selector on Arch Linux and runs the unit tests and the end-to-end test (the real daemon
-# and picker between a fake portal and a fake xdph on a private D-Bus session).
-# Pushing a tag such as 0.1.0 also publishes a GitHub release with the x86_64 tarball, which the
-# better-selector-bin AUR package downloads. The release notes are the tag's section in CHANGELOG.md.
+# Builds the release of better-selector on Arch Linux: compiles, runs the tests and packs the x86_64 tarball
+# (kept as a workflow artifact). Pushing a tag such as 0.1.0 also publishes a GitHub release with that
+# tarball, which the better-selector-bin AUR package downloads. The release notes are the tag's section in
+# CHANGELOG.md. Run it by hand (workflow_dispatch) to get a tarball of any branch without a release.
+# Pushes and pull requests are checked by ci.yml.
 name: Build
 
 on:
   push:
-    branches: [master]
     tags: ["[0-9]*"]
-  pull_request:
   workflow_dispatch:
 
 permissions:

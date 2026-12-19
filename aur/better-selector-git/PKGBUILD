@@ -5,7 +5,7 @@ _pkgname=better-selector
 pkgver=r1.g853f99e
 pkgrel=1
 pkgdesc='Screen-share picker for xdg-desktop-portal-hyprland that remembers what each app shares (git version)'
-arch=('x86_64' 'aarch64')
+arch=('x86_64')
 url='https://github.com/TheElevatedOne/better-selector'
 license=('GPL-3.0-or-later')
 depends=(
@@ -15,11 +15,14 @@ depends=(
   'glibc'
   'gtk3'
   'wayland'
-  'xdg-desktop-portal-hyprland'
 )
 makedepends=('cmake' 'git' 'ninja' 'nlohmann-json' 'pkgconf')
 checkdepends=('dbus' 'python-gobject')
-optdepends=('slurp: share a region of a screen')
+optdepends=(
+  'slurp: share a region of a screen'
+  'xdg-desktop-portal-hyprland: the portal of Hyprland, which starts the picker'
+  'xdg-desktop-portal-wlr: the portal of wlroots compositors, which starts the picker with --wlr'
+)
 provides=("$_pkgname")
 conflicts=("$_pkgname")
 source=("$_pkgname::git+$url.git")

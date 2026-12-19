@@ -11,8 +11,9 @@ pkgbase = better-selector-bin
 	depends = glibc
 	depends = gtk3
 	depends = wayland
-	depends = xdg-desktop-portal-hyprland
 	optdepends = slurp: share a region of a screen
+	optdepends = xdg-desktop-portal-hyprland: the portal of Hyprland, which starts the picker
+	optdepends = xdg-desktop-portal-wlr: the portal of wlroots compositors, which starts the picker with --wlr
 	provides = better-selector=0.1.0
 	conflicts = better-selector
 	options = !debug

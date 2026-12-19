@@ -1,6 +1,6 @@
 # better-selector
 
-![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356)
+![Static Badge](https://img.shields.io/badge/CLAUDE-VIBECODED?style=for-the-badge&logo=claude&label=VIBECODED&labelColor=%23333333&color=%23de7356) [![AUR Version](https://img.shields.io/aur/version/better-selector-bin?style=for-the-badge&logo=archlinux)](https://aur.archlinux.org/packages/better-selector-bin) [![AUR Version](https://img.shields.io/aur/version/better-selector-git?style=for-the-badge&logo=archlinux)](https://aur.archlinux.org/packages/better-selector-git)
 
 A screen-share picker for [xdg-desktop-portal-hyprland][xdph] (and, untested so far,
 [xdg-desktop-portal-wlr][xdpw]) that remembers. It replaces the dialog that
@@ -59,24 +59,13 @@ Requirements: Hyprland with xdg-desktop-portal-hyprland, GTK 3. `slurp` is optio
 Sway, river, labwc and other compositors that use xdg-desktop-portal-wlr: see
 [Other compositors](#other-compositors).
 
-### Arch Linux
-
-The packages are not on the AUR yet. The PKGBUILDs are in [aur/](aur):
-
-| Package | Builds |
+| Package | Contents |
 |---|---|
-| `better-selector-bin` | The release tarball (once a release exists) |
-| `better-selector-git` | The current `master` branch from source |
+| [`better-selector-bin`](https://aur.archlinux.org/packages/better-selector-bin) | the release binary from GitHub |
+| [`better-selector-git`](https://aur.archlinux.org/packages/better-selector-git) | built from the latest commit |
 
-```sh
-git clone https://github.com/TheElevatedOne/better-selector.git
-cd better-selector/aur/better-selector-git
-makepkg -si
-```
-
-### Release tarball
-
-[Releases][releases] carry `better-selector-<version>-linux-x86_64.tar.gz`, laid out for `/usr`.
+Other distributions: download `better-selector-<version>-linux-x86_64.tar.gz` from the [releases][releases] and
+copy its `bin/`, `lib/` and `share/` folders into `/usr`, or [build it](#building).
 
 ## Setup
 
@@ -197,8 +186,6 @@ The bindings are in `~/.local/state/better-selector/state.json`.
 - **Outside Hyprland** a window is known by its class and title only (no program, no exact window), and
   there is no notification when a remembered window opens again.
 - Window thumbnails are not implemented.
-- Not tested against real OBS and Discord sessions yet; the tests drive the real picker and daemon between a
-  fake portal and a fake xdph on a private bus.
 
 ## Building
 
