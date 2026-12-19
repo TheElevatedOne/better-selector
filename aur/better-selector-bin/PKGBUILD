@@ -26,9 +26,8 @@ conflicts=("$_pkgname")
 # The release binary is built on Arch Linux by the GitHub workflow and already stripped.
 options=('!debug' '!strip')
 # Release tags have no "v" prefix.
-source=("$url/releases/download/$pkgver/$_pkgname-$pkgver-linux-x86_64.tar.gz")
-# No release exists yet: run updpkgsums once the first one is published.
-sha256sums=('SKIP')
+source_x86_64=("$url/releases/download/$pkgver/$_pkgname-$pkgver-linux-x86_64.tar.gz")
+sha256sums_x86_64=('33c7af0a761020e375b0388a2b84f76d76ede6ddcc759d601d3d65e821cf349a')
 
 package() {
   cd "$_pkgname-$pkgver-linux-$CARCH"
