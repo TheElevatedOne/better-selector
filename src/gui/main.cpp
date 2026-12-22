@@ -1,5 +1,6 @@
 // better-selector: a screen-share picker for xdg-desktop-portal-hyprland that remembers.
 // Set it as custom_picker_binary in ~/.config/hypr/xdph.conf.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -128,17 +129,54 @@ int status(bool only_bindings)
     return only_bindings ? 0 : 1;
 }
 
-int forget(const char *id)
+// Through the daemon when it runs (it holds the bindings in memory), otherwise in the file.
+bool forget_binding(const std::string &id)
 {
-    bool removed = false;
     bs::Client client;
     if (client.connect(false) && client.send({{"op", "forget"}, {"id", id}})) {
-        if (const auto reply = client.receive())
-            removed = reply->value("ok", false);
-    } else {
-        bs::Database db(bs::state_path());
-        removed = db.remove(id) && db.save();
+        const auto reply = client.receive();
+        return reply && reply->value("ok", false);
     }
+    bs::Database db(bs::state_path());
+    return db.remove(id) && db.save();
+}
+
+// Everything that is remembered, for the picker's "Remembered" tab.
+std::vector<bs::RememberedSource> remembered_sources()
+{
+    json bindings = json::array();
+    bs::Client client;
+    bool from_daemon = false;
+    if (client.connect(false) && client.send({{"op", "status"}})) {
+        if (const auto reply = client.receive()) {
+            bindings = reply->value("bindings", json::array());
+            from_daemon = true;
+        }
+    }
+    if (!from_daemon)
+        for (const auto &b : bs::Database(bs::state_path()).bindings)
+            bindings.push_back(
+                {{"id", b.id}, {"app", b.app}, {"target", bs::describe(b.rule)}, {"last_used", b.last_used}});
+    std::vector<bs::RememberedSource> out;
+    for (const auto &b : bindings) {
+        bs::RememberedSource src;
+        src.id = b.value("id", "");
+        src.app = b.value("app", "");
+        src.target = b.value("target", "");
+        src.state = b.value("state", "");
+        src.last_used = b.value("last_used", std::int64_t{0});
+        if (!src.id.empty())
+            out.push_back(std::move(src));
+    }
+    // Most recently used first.
+    std::stable_sort(out.begin(), out.end(),
+                     [](const bs::RememberedSource &a, const bs::RememberedSource &b) { return a.last_used > b.last_used; });
+    return out;
+}
+
+int forget(const char *id)
+{
+    const bool removed = forget_binding(id);
     if (!removed) {
         std::fprintf(stderr, "better-selector: no remembered source with the ID '%s'\n", id);
         return 1;
@@ -202,6 +240,8 @@ int run_picker(int *argc, char ***argv, bool wlr)
     };
     bs::PickContext context;
     context.regions = context.restore_choice = !wlr;
+    context.sources = remembered_sources();
+    context.forget = forget_binding;
     bs::Client client;
 
     if (client.connect(true)) {
@@ -267,6 +307,11 @@ int screenshot(int *argc, char ***argv, const char *file)
     bs::PickContext context;
     context.app = "obs";
     context.remembered = true;
+    const std::int64_t now = static_cast<std::int64_t>(std::time(nullptr));
+    context.sources = {{"a1b2c3d4", "obs", "window: kitty — ~/projects — nvim", "sharing", now - 600},
+                       {"e5f6a7b8", "obs", "screen: DP-1", "idle", now - 86400},
+                       {"c9d0e1f2", "discord", "window: steam_app_1245620 — ELDEN RING", "idle", now - 5 * 86400}};
+    context.forget = [](const std::string &) { return true; };
     bs::Selection suggestion;
     suggestion.kind = bs::Selection::Kind::Window;
     suggestion.window = 2;
@@ -280,6 +325,8 @@ int screenshot(int *argc, char ***argv, const char *file)
     }
     static bs::PickerWindow *win = new bs::PickerWindow(outputs, windows, workspaces, context);
     gtk_widget_show(win->widget());
+    if (std::getenv("BS_SCREENSHOT_REMEMBERED"))
+        win->show_remembered();
     static int result = 1;
     g_timeout_add(
         400,

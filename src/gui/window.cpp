@@ -1,5 +1,6 @@
 #include "window.hpp"
 
+#include <ctime>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -106,6 +107,11 @@ PickerWindow::PickerWindow(std::vector<Output> outputs, std::vector<Toplevel> wi
                                                     gtk_label_new("Workspaces"));
     if (context_.regions)
         gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), build_region_page(), gtk_label_new("Region"));
+    // What is kept for apps that ask again without a picker, and the way to make one of them ask again.
+    if (context_.forget) {
+        remembered_page_ = gtk_notebook_append_page(GTK_NOTEBOOK(notebook_), build_remembered_page(), gtk_label_new(""));
+        update_remembered_tab();
+    }
     gtk_box_pack_start(GTK_BOX(vbox), notebook_, TRUE, TRUE, 0);
 
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -113,8 +119,15 @@ PickerWindow::PickerWindow(std::vector<Output> outputs, std::vector<Toplevel> wi
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(restore_check_), context_.allow_restore);
     gtk_box_pack_start(GTK_BOX(bar), restore_check_, FALSE, FALSE, 0);
     gtk_widget_set_no_show_all(restore_check_, !context_.restore_choice);
-    GtkWidget *share = gtk_button_new_with_label("Share");
+    GtkWidget *share = share_button_ = gtk_button_new_with_label("Share");
     GtkWidget *cancel = gtk_button_new_with_label("Cancel");
+    // Nothing on the Remembered tab can be shared.
+    g_signal_connect(notebook_, "switch-page",
+                     G_CALLBACK(+[](GtkNotebook *, GtkWidget *, guint page, gpointer data) {
+                         auto *self = static_cast<PickerWindow *>(data);
+                         gtk_widget_set_sensitive(self->share_button_, static_cast<int>(page) != self->remembered_page_);
+                     }),
+                     this);
     gtk_style_context_add_class(gtk_widget_get_style_context(share), "suggested-action");
     g_signal_connect_swapped(share, "clicked", G_CALLBACK(+[](PickerWindow *self) { self->accept(); }), this);
     g_signal_connect_swapped(cancel, "clicked", G_CALLBACK(+[](PickerWindow *self) { self->cancel(); }), this);
@@ -271,11 +284,85 @@ void PickerWindow::pick_region()
     gtk_main_quit();
 }
 
+namespace {
+struct ForgetData {
+    PickerWindow *window;
+    std::string id;
+};
+} // namespace
+
+GtkWidget *PickerWindow::build_remembered_page()
+{
+    remembered_list_ = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(remembered_list_), GTK_SELECTION_NONE);
+    for (const auto &src : context_.sources) {
+        std::string sub = src.app.empty() ? "unknown app" : src.app;
+        if (src.last_used) {
+            char date[32];
+            const std::time_t t = static_cast<std::time_t>(src.last_used);
+            std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M", std::localtime(&t));
+            sub += std::string("  ·  last used ") + date;
+        }
+        if (src.state == "sharing")
+            sub += "  ·  sharing now";
+        else if (src.state == "waiting")
+            sub += "  ·  its window is not open";
+        GtkWidget *row = make_row(icon_for_class(src.app), src.target.empty() ? src.id : src.target, sub);
+        GtkWidget *forget = gtk_button_new_with_label("Forget");
+        gtk_widget_set_valign(forget, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(forget, "The app is asked what to share the next time it wants this source");
+        auto *data = new ForgetData{this, src.id};
+        g_signal_connect_data(
+            forget, "clicked",
+            G_CALLBACK(+[](GtkButton *button, gpointer p) {
+                auto *d = static_cast<ForgetData *>(p);
+                PickerWindow *self = d->window;
+                if (!self->context_.forget || !self->context_.forget(d->id))
+                    return;
+                const std::string id = d->id; // the row owns d and goes with it
+                auto &all = self->context_.sources;
+                all.erase(std::remove_if(all.begin(), all.end(), [&](const RememberedSource &s) { return s.id == id; }),
+                          all.end());
+                GtkWidget *row = gtk_widget_get_ancestor(GTK_WIDGET(button), GTK_TYPE_LIST_BOX_ROW);
+                if (row)
+                    gtk_widget_destroy(row);
+                self->update_remembered_tab();
+            }),
+            data, +[](gpointer p, GClosure *) { delete static_cast<ForgetData *>(p); }, GConnectFlags(0));
+        gtk_box_pack_end(GTK_BOX(row), forget, FALSE, FALSE, 0);
+        gtk_list_box_insert(GTK_LIST_BOX(remembered_list_), row, -1);
+    }
+    GtkWidget *empty = gtk_label_new("Nothing is remembered.\nA source is kept when an app such as OBS asks for it again.");
+    gtk_label_set_justify(GTK_LABEL(empty), GTK_JUSTIFY_CENTER);
+    gtk_style_context_add_class(gtk_widget_get_style_context(empty), "dim-label");
+    gtk_widget_show(empty);
+    gtk_list_box_set_placeholder(GTK_LIST_BOX(remembered_list_), empty);
+    return scrolled(remembered_list_);
+}
+
+void PickerWindow::show_remembered()
+{
+    if (remembered_page_ >= 0)
+        gtk_notebook_set_current_page(GTK_NOTEBOOK(notebook_), remembered_page_);
+}
+
+void PickerWindow::update_remembered_tab()
+{
+    if (remembered_page_ < 0)
+        return;
+    GtkWidget *page = gtk_notebook_get_nth_page(GTK_NOTEBOOK(notebook_), remembered_page_);
+    const std::string text = context_.sources.empty() ? "Remembered"
+                                                      : "Remembered (" + std::to_string(context_.sources.size()) + ")";
+    gtk_notebook_set_tab_label_text(GTK_NOTEBOOK(notebook_), page, text.c_str());
+}
+
 void PickerWindow::accept()
 {
     Selection s;
     s.allow_restore = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(restore_check_));
     const int page = gtk_notebook_get_current_page(GTK_NOTEBOOK(notebook_));
+    if (page == remembered_page_)
+        return;
     if (page == workspaces_page_) {
         GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(workspaces_list_));
         if (!row)

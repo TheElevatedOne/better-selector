@@ -140,6 +140,10 @@ a01b77de  obs            waiting  2026-12-18  window steam_app_1245620 — ELDEN
 the app is not running. `better-selector --forget a01b77de` removes a binding; the source is asked again the
 next time.
 
+The picker shows the same list in its **Remembered** tab, with a **Forget** button on every source:
+
+![The Remembered tab: three remembered sources of OBS and Discord, each with a Forget button](docs/screenshots/remembered.png)
+
 In the dialog: <kbd>Enter</kbd> or a double click shares the selected row, <kbd>Esc</kbd> cancels.
 
 ## Configuration

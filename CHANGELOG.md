@@ -1,3 +1,9 @@
+## Unreleased
+
+- New: a **Remembered** tab in the picker lists every source that is kept for an app (what it is bound to, the
+  app, when it was last used, whether it is being shared) with a **Forget** button, so a wrong binding can be
+  dropped without the command line.
+
 ## 0.1.0
 
 The first version.
